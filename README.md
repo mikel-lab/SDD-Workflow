@@ -1,23 +1,28 @@
 # SDD Workflow
 
-A portable distribution for specification-driven development. Main is the invoking session and owns understanding, specification, planning, implementation and verification. Only independent Reviewer is mandatory. The skill does not configure Main's model/effort, and validation is not a runtime interceptor.
+A portable distribution for specification-driven development in Codex. Start a cycle explicitly with `$sdd-workflow`. The chat that starts the cycle owns user contact, assignments, scope, approvals, recovery and evidence.
 
-## Guarantees and execution
-Spec before product edits; plan before implementation; source/spec/task/change/check traceability; implementation verification; independent final review for every cycle; Main corrects and the same Reviewer rechecks; evidence before completion; scope protection.
+## Cycle and profiles
 
-Normal flow: Main plans → validates/freezes → implements/verifies → independent final Reviewer → complete or correction. High-risk flow adds independent planning review before implementation. Auth/permissions, security, persistence/schema migration, destructive operations, external contracts, critical infrastructure, major architecture, cross-system consistency and data-loss/privacy triggers cannot be bypassed. Main may escalate others. Optional readers/writers need concrete benefit; writers have exclusive complete briefs and cannot overlap Main. Only Main dispatches, no default recursion.
+| Profile | Model | Effort | Responsibility |
+| --- | --- | --- | --- |
+| `sdd-planner` | `gpt-6.2-astra` | `high` | Prepare the specification, plan, test strategy and tasks with Spec Kit. |
+| `sdd-implementer-main` | `gpt-6.1-terra` | `high` | Implement product changes and regression fixes, including their tests. |
+| `sdd-implementer-simple` | `gpt-6-luna` | `high` | Execute mechanical edits with agreed verification. |
+| `sdd-reviewer` | `gpt-6.2-astra` | `high` | Review risk-bearing plans and every final result in read-only mode. |
 
-## Skill and dependencies
-Install sdd-workflow with only agents/sdd-reviewer.toml. Current configurable Reviewer default is GPT-6.2 Astra/high/read-only. Other available agents are optional capabilities, not managed Planner/implementer roles. Runtime observability must be reported honestly; a configuration declaration is not proof of independence.
+The chat checks the Spec Kit artifacts and assesses risk. A plan with identified risk needs an independent review of its current version. Every cycle needs the user's approval of the technical plan and test strategy before product or test edits. A material change requires renewed approval. Editorial changes use documented equivalence, and a required planning review still covers the exact current version.
 
-SpecKit owns official planning artifacts: speckit-specify, necessary speckit-clarify, speckit-checklist, speckit-plan, speckit-tasks and read-only speckit-analyze. speckit-converge is conditional on its documented executor compatibility. Generated artifacts are dynamic, with exact cycle identity and inventory.
+The chat assigns dependency-ready work with exclusive write paths, including generated outputs. It uses Terra by default and Luna for mechanical changes such as text edits and internal renames. The implementer owns both code and tests. Superpowers guides test-driven development, debugging, review feedback and verification. For a behavior change the implementer records the expected failure before editing that behavior, then verifies the fix. Mechanical batches use the agreed checks.
 
-Compatible Superpowers execution skills: test-driven-development, systematic-debugging, receiving-code-review, verification-before-completion, using-git-worktrees, executing-plans and Main-only dispatching-parallel-agents when useful. They cannot create duplicate brainstorming/writing-plans, required per-task agents/reviews, self-review fallback or extra user approval. Jira/Figma access is needed only when essential source content is required; never invent unavailable content.
+The independent final review reconciles the plan, code, tests and observed results. It returns actionable findings with file and line, impact, a concrete case and the expected correction. The same reviewer verifies the corrections. The chat shows the diff and results at closure. Commit, push, publication and deployment require applicable authority.
+
+Spec Kit owns the official planning artifacts and stays installed per project. The installed skill uses the project's Spec Kit skills and preserves cycle identity and the inventory of generated artifacts. User contact stays in the invoking chat, whose model and effort are selected independently of the four agent profiles.
 
 ## Local records and validation
 .sdd/cycles/<cycle_id>/ holds Main-written state/events/evidence separately from frozen SpecKit artifacts. Local means the current execution workspace; it does not require Git commits or publication. Do not blanket-ignore .sdd/, auto-edit consumer config or recreate missing approvals. Atomic checkpoint commit references immutable hash-linked events; orphan candidates are not committed approvals.
 
-validate_cycle.py preserves identity/inventory/source/path isolation. validate_state.py is read-only and checks typed state/history/evidence, risk gates, current planning/product snapshots, review/findings/coverage and ownership. Capture modes emit JSON without writing. Product capture uses a fixed snapshot-scope JSON file inside exact cycle evidence, actual dirty/untracked/dependency input coverage and exact exclusions, never the workspace/SpecKit root. Unsupported or incomplete input fails explicitly. Required inputs nested in ignored caches stay strictly covered while disjoint ignored directories and optional links are explicitly unverified omissions; targets are not followed. Declaring an omitted input makes it covered, and protected links or malformed omission paths still fail. See the shipped schema, CLI help and references/contracts.md. Local structural checks do not authenticate Reviewer independence or discover every semantic dependency.
+validate_cycle.py preserves identity/inventory/source/path isolation. validate_state.py is read-only and checks typed state/history/evidence, risk gates, current planning/product snapshots, review/findings/coverage and ownership. Capture modes emit JSON without writing. Product capture uses a fixed snapshot-scope JSON file inside exact cycle evidence, actual dirty/untracked/dependency input coverage and exact exclusions, never the workspace/SpecKit root. Unsupported or incomplete input fails explicitly. Required inputs nested in ignored caches stay strictly covered while disjoint ignored directories and optional links are explicitly unverified omissions; targets are not followed. Declaring an omitted input makes it covered, and protected links or malformed omission paths still fail. See the shipped schema, CLI help and references/contracts.md. The validator is not a runtime interceptor. Local integrity checks complement inspection of user decisions, reviewer independence and dependency coverage. New cycles use operational state v2. Use `--state` with `--inspect` to read v1 evidence. Continue an active v1 cycle with its original workflow version.
 
 Required file aliases use an explicit scope version 2. Declare the canonical source files or trees in `required_inputs` and each consumed symlink separately in `required_file_aliases`:
 
@@ -42,9 +47,9 @@ bash scripts/install.sh --dry-run
 bash scripts/install.sh
 ```
 
-Source validation happens before destination mutation. Install backs up the managed skill, current Reviewer and exact historical profiles, then retires Planner, Main/Simple implementers, Orchestrator and High implementer. Other profiles remain byte-for-byte intact; a similar custom name is not managed. Dry-run lists actions without writes. Installation does not configure consumer projects or migrate historical documents.
+The installer validates the source, backs up the managed skill and any existing managed profiles, and installs the four profiles above. It retires the exact historical Orchestrator and High implementer profiles. Other profiles are preserved. Dry-run lists actions. Choose a temporary destination with `CODEX_HOME` to exercise installation without modifying your usual setup.
 
-Rollback: inspect the reported backup, restore its managed skill and exact backed-up agent files to the same configured destination, and remove a newly installed managed Reviewer only if the old installation had none. Preserve all unrelated profiles and later changes; do not recursively delete the global agents directory. Check restored bytes against the backup. No new helper or background updater is required.
+For rollback, use the reported backup to restore the managed skill and backed-up agent files to the same destination. Remove a newly installed managed profile only if the previous installation lacked it. Preserve unrelated profiles and newer work. Finish active cycles using the workflow version that created them before upgrading their installation.
 
 ## Verification
 ```sh

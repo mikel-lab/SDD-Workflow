@@ -1,9 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sdd-workflow.local/operational-state-v1",
-  "title": "SDD operational checkpoint v1",
+  "$id": "https://sdd-workflow.local/operational-state",
+  "title": "SDD operational checkpoint",
   "description": "Closed typed checkpoint. Runtime additionally verifies current external identity, actual inventories/evidence bytes, canonical event chain, phase/transition prerequisites, nine derived risk gates, ownership, criterion coverage and independent current reviews. Snapshot exclusions control_metadata item references the mandatory scope file and its exact byte hash; it is never an output exclusion. Reviewer replacement requires actual demonstrated unavailability evidence and a full current pending-scope review. Structural validation cannot establish semantic sufficiency or genuine runtime independence.",
   "$defs": {
+    "agent_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?:[^/\\\\\\s]+|/root(?:/[A-Za-z0-9._-]+)+)$"
+    },
     "evidence": {
       "type": "object",
       "properties": {
@@ -26,9 +31,7 @@
           "minLength": 1
         },
         "produced_by": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^[^/\\\\\\s]+$"
+          "$ref": "#/$defs/agent_id"
         },
         "planning_baseline_id": {
           "type": "string",
@@ -748,9 +751,10 @@
           "pattern": "^[^/\\\\\\s]+$"
         },
         "owner_id": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^[^/\\\\\\s]+$"
+          "$ref": "#/$defs/agent_id"
+        },
+        "profile": {
+          "enum": ["sdd-implementer-main", "sdd-implementer-simple"]
         },
         "mode": {
           "enum": [
@@ -868,9 +872,7 @@
           "minLength": 1
         },
         "produced_by": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^[^/\\\\\\s]+$"
+          "$ref": "#/$defs/agent_id"
         },
         "planning_baseline_id": {
           "type": "string",
@@ -976,9 +978,7 @@
           "pattern": "^[^/\\\\\\s]+$"
         },
         "reviewer_id": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^[^/\\\\\\s]+$"
+          "$ref": "#/$defs/agent_id"
         },
         "kind": {
           "enum": [
@@ -1118,14 +1118,10 @@
       "type": "object",
       "properties": {
         "prior_reviewer_id": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^[^/\\\\\\s]+$"
+          "$ref": "#/$defs/agent_id"
         },
         "new_reviewer_id": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^[^/\\\\\\s]+$"
+          "$ref": "#/$defs/agent_id"
         },
         "unavailability_evidence_ref": {
           "$ref": "#/$defs/evidence"
@@ -1144,11 +1140,42 @@
       ],
       "additionalProperties": false
     },
+    "plan_authorization": {
+      "type": "object",
+      "properties": {
+        "approved_baseline_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "applicable_baseline_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "decision_ref": {
+          "$ref": "#/$defs/evidence"
+        },
+        "equivalence_ref": {
+          "anyOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/evidence"}
+          ]
+        }
+      },
+      "required": ["approved_baseline_id", "applicable_baseline_id", "decision_ref", "equivalence_ref"],
+      "additionalProperties": false
+    },
     "payload": {
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": 1
+          "enum": [1, 2],
+          "type": "integer"
+        },
+        "plan_authorization": {
+          "anyOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/plan_authorization"}
+          ]
         },
         "cycle_id": {
           "type": "string",
@@ -1536,7 +1563,8 @@
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": 1
+          "enum": [1, 2],
+          "type": "integer"
         },
         "cycle_id": {
           "type": "string",
@@ -1590,7 +1618,14 @@
   "type": "object",
   "properties": {
     "schema_version": {
-      "const": 1
+      "enum": [1, 2],
+      "type": "integer"
+    },
+    "plan_authorization": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/plan_authorization"}
+      ]
     },
     "cycle_id": {
       "type": "string",
