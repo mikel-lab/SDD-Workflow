@@ -10,8 +10,15 @@ CATEGORIES = ['auth_authorization', 'security_sensitive', 'persistence_schema', 
 
 
 class StateTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        (self.artifacts / 'plan.md').write_text('Plan and test strategy for FR-001\n')
+        manifest = json.loads(self.manifest.read_text())
+        manifest['artifacts'].append('plan.md')
+        self.manifest.write_text(json.dumps(manifest))
+
     def payload(self, phase='intake'):
-        return {'schema_version': 1, 'cycle_id': 'fixture', 'identity': {'workspace_root': str(self.root), 'speckit_root': str(self.root), 'manifest': str(self.manifest), 'primary_source': 'request:fixture', 'source_ids': ['request:fixture'], 'artifact_directory': 'specs/assigned', 'identity_mode': 'new-cycle', 'continuation_of': None}, 'state': phase, 'paused_from': None, 'resume_state': None, 'correction_origin': None, 'planning_baseline': None, 'planning_evidence': None, 'risk_assessment': None, 'implementation_snapshot': None, 'task_progress': [], 'verification_requirements': [], 'assignments': [], 'verification': [], 'reviews': [], 'findings': [], 'blockers': [], 'next_action': 'continue', 'reviewer_history': []}
+        return {'schema_version': 2, 'plan_authorization': None, 'cycle_id': 'fixture', 'identity': {'workspace_root': str(self.root), 'speckit_root': str(self.root), 'manifest': str(self.manifest), 'primary_source': 'request:fixture', 'source_ids': ['request:fixture'], 'artifact_directory': 'specs/assigned', 'identity_mode': 'new-cycle', 'continuation_of': None}, 'state': phase, 'paused_from': None, 'resume_state': None, 'correction_origin': None, 'planning_baseline': None, 'planning_evidence': None, 'risk_assessment': None, 'implementation_snapshot': None, 'task_progress': [], 'verification_requirements': [], 'assignments': [], 'verification': [], 'reviews': [], 'findings': [], 'blockers': [], 'next_action': 'continue', 'reviewer_history': []}
 
     def evidence(self, baseline, snapshot=None, name='result', producer='Main', content='observed fixture result'):
         path = self.control / f'evidence/{name}.txt'
@@ -24,15 +31,48 @@ class StateTests(Fixture):
         bid = p['planning_baseline']['id']
         e = self.evidence(bid)
         p['planning_evidence'] = {'status': 'coherent', 'planning_baseline_id': bid, 'criteria': ['FR-001'], 'tasks': ['T001'], 'coverage': [{'criterion_id': 'FR-001', 'task_ids': ['T001'], 'existing_behavior_evidence_refs': []}], 'evidence_refs': [e]}
+        planner = self.evidence(bid, name='planner', producer='planner-agent')
+        p['planning_evidence']['evidence_refs'].append({**planner, 'kind': 'planner_result'})
         p['risk_assessment'] = {'id': 'risk', 'planning_baseline_id': bid, 'categories': {x: {'status': 'not_triggered', 'evidence': 'inspection no trigger'} for x in CATEGORIES}, 'escalated': False, 'escalation_reason': None, 'planning_review_required': False}
         p['task_progress'] = [{'task_id': 'T001', 'status': 'pending', 'result_ref': None}]
         p['verification_requirements'] = [{'criterion_id': 'FR-001', 'check_ids': ['check'], 'equivalence_ref': None}]
+        p['plan_authorization'] = self.plan_authorization(p)
         return p
+
+    def plan_authorization(self, p, source_cycle='fixture'):
+        bid = p['planning_baseline']['id']
+        decision = {
+            'cycle_id': source_cycle,
+            'planning_baseline_id': bid,
+            'decision': 'approved',
+            'message_ref': 'fixture:user-message',
+            'scope': 'Implement FR-001',
+            'test_strategy': 'Run the focused verification for check',
+        }
+        ref = self.evidence(bid, name=f'decision-{bid[:12]}-{source_cycle}',
+                            content=json.dumps(decision))
+        ref['kind'] = 'plan_user_decision'
+        return {'approved_baseline_id': bid, 'applicable_baseline_id': bid,
+                'decision_ref': ref, 'equivalence_ref': None}
 
     def review(self, p, kind='planning', reviewer='Reviewer', name='review'):
         bid = p['planning_baseline']['id']
         sid = p['implementation_snapshot']['id'] if kind != 'planning' else None
         return {'id': name, 'reviewer_id': reviewer, 'kind': kind, 'scope': 'full integrated result' if kind == 'final' else 'all required planning criteria', 'planning_baseline_id': bid, 'implementation_snapshot_id': sid, 'evidence_refs': [self.evidence(bid, sid, name, reviewer)], 'findings': [], 'conditioned_checks': [], 'status': 'approved'}
+
+    def finding_evidence(self, review, record=None):
+        data = {
+            'id': 'F1', 'review_id': review['id'], 'criterion': 'FR-001', 'severity': 'major',
+            'path': 'src/main.py', 'line': 1, 'impact': 'The input is processed twice',
+            'case': {'steps': 'Submit the same input twice', 'observed': 'Two records',
+                     'expected': 'One record'},
+            'expected_correction': 'Preserve exactly one record for this input',
+        }
+        ref = self.evidence(review['planning_baseline_id'], review['implementation_snapshot_id'],
+                            'finding', review['reviewer_id'], json.dumps(data if record is None else record))
+        ref['kind'] = 'review_finding'
+        review['evidence_refs'].append(ref)
+        return ref
 
     def complete_ready(self):
         p = self.ready()
@@ -40,7 +80,11 @@ class StateTests(Fixture):
         p['implementation_snapshot'] = self.capture()
         bid, sid = p['planning_baseline']['id'], p['implementation_snapshot']['id']
         e = self.evidence(bid, sid)
-        p['task_progress'][0].update(status='delivered', result_ref=e)
+        outcome = self.evidence(bid, sid, 'delivery', 'terra-agent')
+        p['task_progress'][0].update(status='delivered', result_ref=outcome)
+        assignment = self.writer(p)
+        assignment.update(status='completed', result_ref=outcome)
+        p['assignments'] = [assignment]
         p['verification'] = [{**self.evidence(bid, sid, 'check'), 'criteria': ['FR-001'], 'command_or_inspection': 'inspect src/main.py', 'exit_status': 0, 'status': 'passed', 'dependency_coverage': {'required_inputs': ['src/main.py'], 'complete': True}, 'equivalence_ref': None}]
         p['reviews'] = [self.review(p, 'final')]
         return p
@@ -48,7 +92,7 @@ class StateTests(Fixture):
     def commit(self, payload, predecessors=None):
         last = None
         for seq, p in enumerate([*(predecessors or []), payload], 1):
-            event = {'schema_version': 1, 'cycle_id': 'fixture', 'seq': seq, 'previous_event_hash': last['hash'] if last else None, 'reason': 'fixture transition', 'recorded_at': '2026-10-02T12:00:00Z', 'payload': copy.deepcopy(p), 'payload_hash': digest(p)}
+            event = {'schema_version': p['schema_version'], 'cycle_id': 'fixture', 'seq': seq, 'previous_event_hash': last['hash'] if last else None, 'reason': 'fixture transition', 'recorded_at': '2026-10-02T12:00:00Z', 'payload': copy.deepcopy(p), 'payload_hash': digest(p)}
             h = digest(event)
             filename = f'events/{seq}-{h}.json'
             (self.control / filename).write_bytes(canonical(event))
@@ -85,6 +129,161 @@ class StateTests(Fixture):
     def test_low_risk_enters_implementation_with_current_evidence(self):
         self.commit(self.ready())
         self.validate('implementation')
+
+    def test_v2_plan_authorization_follows_current_baseline(self):
+        p = self.ready()
+        approval = p['plan_authorization']
+        for target in ('implementation', 'implementation_correction'):
+            with self.subTest(target=target):
+                p['state'] = target if target == 'implementation_correction' else 'planning'
+                if p['state'] == 'implementation_correction':
+                    p['correction_origin'] = 'verification'
+                    p['assignments'] = [self.writer(p)]
+                for invalid in (None, self.plan_authorization(p, 'other-cycle'),
+                                {**approval, 'applicable_baseline_id': '0' * 64}):
+                    p['plan_authorization'] = invalid
+                    self.commit(p)
+                    self.validate(target, 1, 'PLAN_AUTHORIZATION_REQUIRED')
+                p['plan_authorization'] = approval
+                self.commit(p)
+                self.validate(target)
+        decision = self.control / approval['decision_ref']['path']
+        decision.write_text('changed')
+        self.validate('implementation_correction', 1, 'VERIFICATION_INCOMPLETE')
+
+    def test_v2_editorial_change_requires_recorded_equivalence(self):
+        old = self.ready()
+        approved_bid = old['planning_baseline']['id']
+        spec = self.artifacts / 'spec.md'
+        spec.write_text(spec.read_text() + '\n')
+        p = self.ready()
+        current_bid = p['planning_baseline']['id']
+        self.assertNotEqual(approved_bid, current_bid)
+        previous = old['plan_authorization']
+        p['plan_authorization'] = {**previous, 'applicable_baseline_id': current_bid}
+        self.commit(p, [old])
+        self.validate('implementation', 1, 'PLAN_AUTHORIZATION_REQUIRED')
+
+        def equivalence(assessment):
+            record = {'cycle_id': 'fixture', 'approved_baseline_id': approved_bid,
+                      'applicable_baseline_id': current_bid, 'assessment': assessment,
+                      'reason': 'Compared the plan; only a trailing blank line changed'}
+            ref = self.evidence(current_bid, name='plan-equivalence', content=json.dumps(record))
+            ref['kind'] = 'plan_editorial_equivalence'
+            return ref
+
+        p['plan_authorization']['equivalence_ref'] = equivalence('unchanged')
+        self.commit(p)
+        self.validate('implementation', 1, 'PLAN_AUTHORIZATION_REQUIRED')
+        self.commit(p, [old])
+        self.validate('implementation')
+        p['plan_authorization']['equivalence_ref'] = equivalence('material_change')
+        self.commit(p, [old])
+        self.validate('implementation', 1, 'PLAN_AUTHORIZATION_REQUIRED')
+        p['plan_authorization'] = self.plan_authorization(p)
+        self.commit(p, [old])
+        self.validate('implementation')
+
+    def test_v2_risk_requires_user_and_reviewer(self):
+        p = self.ready()
+        p['risk_assessment']['categories']['persistence_schema']['status'] = 'triggered'
+        p['risk_assessment']['planning_review_required'] = True
+        authorization = p['plan_authorization']
+        p['plan_authorization'] = None
+        self.commit(p)
+        self.validate('planning_review')
+        p['state'] = 'planning_review'
+        p['reviews'] = [self.review(p)]
+        self.commit(p)
+        self.validate('implementation', 1, 'PLAN_AUTHORIZATION_REQUIRED')
+        p['plan_authorization'] = authorization
+        p['reviews'] = []
+        self.commit(p)
+        self.validate('implementation', 1, 'PLANNING_REVIEW_REQUIRED')
+        p['reviews'] = [self.review(p)]
+        self.commit(p)
+        self.validate('implementation')
+
+    def test_history_cannot_retroactively_authorize_implementation(self):
+        unauthorized = self.ready()
+        unauthorized['state'] = 'implementation'
+        unauthorized['assignments'] = [self.writer(unauthorized)]
+        current = copy.deepcopy(unauthorized)
+        unauthorized['plan_authorization'] = None
+        self.commit(current, [unauthorized])
+        report = self.validate('implementation', 1, 'PLAN_AUTHORIZATION_REQUIRED')
+        self.assertIn('event[1]', str(report))
+
+    def test_editorial_equivalence_cannot_revive_removed_approval(self):
+        original = self.ready()
+        previous = original['plan_authorization']
+        removed = copy.deepcopy(original)
+        removed['plan_authorization'] = None
+        spec = self.artifacts / 'spec.md'
+        spec.write_text(spec.read_text() + '\n')
+        current = self.ready()
+        bid = current['planning_baseline']['id']
+        proof = self.evidence(bid, name='equiv', content=json.dumps({
+            'cycle_id': 'fixture', 'approved_baseline_id': previous['approved_baseline_id'],
+            'applicable_baseline_id': bid, 'assessment': 'unchanged', 'reason': 'Formatting only',
+        }))
+        proof['kind'] = 'plan_editorial_equivalence'
+        current['plan_authorization'] = {
+            **previous, 'applicable_baseline_id': bid, 'equivalence_ref': proof,
+        }
+        self.commit(current, [original, removed])
+        self.validate('implementation', 1, 'PLAN_AUTHORIZATION_REQUIRED')
+
+    def test_legacy_state_is_inspectable_without_transition(self):
+        legacy = self.ready()
+        legacy['schema_version'] = 1
+        del legacy['plan_authorization']
+        self.commit(legacy)
+        before = self.state.read_bytes()
+        result = self.cli('--state', str(self.state), '--inspect', '--json')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertTrue(report['valid'])
+        self.assertTrue(report['inspection_only'])
+        self.assertEqual(report['schema_version'], 1)
+        self.assertIsNone(report['requested_transition'])
+        self.assertEqual(self.state.read_bytes(), before)
+        self.validate('implementation', 1, 'LEGACY_STATE_READ_ONLY')
+        (self.root / '.specify/feature.json').write_text(
+            json.dumps({'feature_directory': 'specs/a-later-cycle'}))
+        after = self.cli('--state', str(self.state), '--inspect', '--json')
+        self.assertEqual(after.returncode, 0, after.stdout + after.stderr)
+        self.assertEqual(self.state.read_bytes(), before)
+
+    def test_v2_writes_require_official_plan_artifact(self):
+        (self.artifacts / 'plan.md').unlink()
+        manifest = json.loads(self.manifest.read_text())
+        manifest['artifacts'].remove('plan.md')
+        self.manifest.write_text(json.dumps(manifest))
+        self.commit(self.ready())
+        self.validate('implementation', 1, 'VERIFICATION_INCOMPLETE')
+
+    def test_late_risk_can_return_to_planning_after_writer_stops(self):
+        p = self.ready()
+        p['state'] = 'implementation'
+        p['risk_assessment']['categories']['persistence_schema']['status'] = 'triggered'
+        p['risk_assessment']['planning_review_required'] = True
+        p['assignments'] = [self.writer(p)]
+        self.commit(p)
+        self.validate('planning', 1, 'OWNERSHIP_OVERLAP')
+        p['assignments'][0]['status'] = 'stopped'
+        self.commit(p)
+        self.validate('planning')
+        self.validate('implementation', 1, 'PLANNING_REVIEW_REQUIRED')
+
+    def test_mixed_checkpoint_and_event_versions_are_rejected(self):
+        legacy = self.payload()
+        legacy['schema_version'] = 1
+        del legacy['plan_authorization']
+        self.commit(self.payload(), [legacy])
+        result = self.cli('--state', str(self.state), '--inspect', '--json')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('STATE_HISTORY_INVALID', result.stdout)
 
     def test_each_risk_trigger_requires_current_independent_planning_review(self):
         for category in CATEGORIES:
@@ -139,8 +338,63 @@ class StateTests(Fixture):
             self.commit(p)
             self.validate('complete', 1, code)
 
-    def writer(self, p, owner='Main', path='src', name='writer'):
-        return {'id': name, 'owner_id': owner, 'mode': 'write', 'objective': 'implement', 'criteria': ['FR-001'], 'owned_paths': [path], 'prohibited_paths': ['specs/assigned'], 'dependencies': [], 'base_planning_id': p['planning_baseline']['id'], 'checks': ['check'], 'result_ref': None, 'status': 'active'}
+    def writer(self, p, owner='terra-agent', path='src', name='writer'):
+        return {'id': name, 'owner_id': owner, 'profile': 'sdd-implementer-main', 'mode': 'write', 'objective': 'implement', 'criteria': ['FR-001'], 'owned_paths': [path], 'prohibited_paths': ['specs/assigned'], 'dependencies': [], 'base_planning_id': p['planning_baseline']['id'], 'checks': ['check'], 'result_ref': None, 'status': 'active'}
+
+    def test_v2_product_writer_requires_implementer_profile_and_owner(self):
+        p = self.ready()
+        p['state'] = 'implementation'
+        p['assignments'] = [self.writer(p, 'Main')]
+        self.commit(p)
+        self.validate('implementation', 1, 'ASSIGNMENT_OWNER_INVALID')
+        p['assignments'][0]['owner_id'] = 'terra-agent'
+        del p['assignments'][0]['profile']
+        self.commit(p)
+        self.validate('implementation', 1, 'ASSIGNMENT_OWNER_INVALID')
+        p['assignments'][0]['profile'] = 'sdd-implementer-main'
+        self.commit(p)
+        self.validate('implementation')
+
+    def test_v2_writers_cannot_touch_control_or_speckit_paths(self):
+        p = self.ready()
+        p['state'] = 'implementation'
+        for path in ('.sdd/cycles/fixture/evidence', '.specify/feature.json', 'specs'):
+            with self.subTest(path=path):
+                p['assignments'] = [self.writer(p, path=path)]
+                p['assignments'][0]['prohibited_paths'] = ['unrelated-path']
+                self.commit(p)
+                self.validate('implementation', 1, 'OWNERSHIP_OVERLAP')
+
+    def test_v2_delivered_tasks_require_original_implementer_assignment(self):
+        p = self.complete_ready()
+        valid = p['assignments']
+        p['assignments'] = []
+        self.commit(p)
+        self.validate('complete', 1, 'VERIFICATION_INCOMPLETE')
+        p['assignments'] = valid
+        self.commit(p)
+        self.validate('complete')
+
+    def test_active_writer_must_close_before_new_overlapping_assignment(self):
+        old = self.ready()
+        old['state'] = 'implementation'
+        luna = self.writer(old, 'luna-agent', 'src', 'luna-batch')
+        luna['profile'] = 'sdd-implementer-simple'
+        old['assignments'] = [luna]
+        successor = copy.deepcopy(old)
+        terra = self.writer(successor, 'terra-agent', 'src/main.py', 'terra-batch')
+        successor['assignments'] = [terra]
+        self.commit(successor, [old])
+        self.validate('implementation', 1, 'STATE_HISTORY_INVALID')
+        closed = copy.deepcopy(old)
+        closed['assignments'][0]['status'] = 'stopped'
+        closed['assignments'][0]['result_ref'] = self.evidence(
+            old['planning_baseline']['id'], name='writer-stopped', producer='luna-agent')
+        successor['assignments'].insert(0, closed['assignments'][0])
+        self.commit(successor, [old])
+        self.validate('implementation', 1, 'STATE_HISTORY_INVALID')
+        self.commit(successor, [old, closed])
+        self.validate('implementation')
 
     def test_main_directory_child_and_generated_output_overlap(self):
         for parent, child in [('src', 'src/main.py'), ('build/output', 'build/output/a.json')]:
@@ -199,9 +453,9 @@ class StateTests(Fixture):
     def test_unknown_duplicate_and_nonfinite_json_rejected(self):
         self.commit(self.payload())
         raw = self.state.read_text()
-        self.state.write_text(raw.replace('"schema_version":1', '"schema_version":1,"schema_version":1'))
+        self.state.write_text(raw.replace('"schema_version":2', '"schema_version":2,"schema_version":2'))
         self.validate('planning', 1, 'SCHEMA_INVALID')
-        self.state.write_text(raw.replace('"schema_version":1', '"schema_version":NaN'))
+        self.state.write_text(raw.replace('"schema_version":2', '"schema_version":NaN'))
         self.validate('planning', 1, 'SCHEMA_INVALID')
 
     def test_correction_returns_only_origin_with_passing_current_checks(self):
@@ -218,12 +472,82 @@ class StateTests(Fixture):
         self.commit(p)
         self.validate('final_review', 1, 'VERIFICATION_INCOMPLETE')
 
+    def test_v2_finding_requires_actionable_origin_evidence(self):
+        p = self.complete_ready()
+        review = p['reviews'][0]
+        review.update(status='corrections required', findings=['F1'])
+        original_ref = review['evidence_refs'][0]
+        valid = self.finding_evidence(review)
+        finding = {'id': 'F1', 'review_id': review['id'], 'criterion': 'FR-001',
+                   'evidence_ref': valid, 'correction_ref': None,
+                   'resolution_review_id': None, 'status': 'open'}
+        p['findings'] = [finding]
+        self.commit(p)
+        self.validate('final_review')
+        original_data = json.loads((self.control / valid['path']).read_text())
+        for field in ('path', 'line', 'impact', 'case', 'expected_correction'):
+            with self.subTest(field=field):
+                review['evidence_refs'] = [original_ref]
+                data = copy.deepcopy(original_data)
+                del data[field]
+                finding['evidence_ref'] = self.finding_evidence(review, data)
+                self.commit(p)
+                self.validate('final_review', 1, 'FINDING_EVIDENCE_INVALID')
+        for field, value in (('produced_by', 'Main'), ('planning_baseline_id', '0' * 64),
+                             ('implementation_snapshot_id', None)):
+            with self.subTest(field=field):
+                review['evidence_refs'] = [original_ref]
+                ref = self.finding_evidence(review)
+                ref[field] = value
+                finding['evidence_ref'] = ref
+                self.commit(p)
+                self.validate('final_review', 1, 'FINDING_EVIDENCE_INVALID')
+        review['evidence_refs'] = [original_ref]
+        finding['evidence_ref'] = self.finding_evidence(review, {**original_data, 'path': '../private'})
+        self.commit(p)
+        self.validate('final_review', 1, 'FINDING_EVIDENCE_INVALID')
+        review['evidence_refs'] = [original_ref]
+        finding['evidence_ref'] = self.finding_evidence(review)
+        review['evidence_refs'].remove(finding['evidence_ref'])
+        self.commit(p)
+        self.validate('final_review', 1, 'FINDING_EVIDENCE_INVALID')
+        review['evidence_refs'] = [original_ref]
+        finding['criterion'] = 'FR-404'
+        finding['evidence_ref'] = self.finding_evidence(review, {**original_data, 'criterion': 'FR-404'})
+        self.commit(p)
+        self.validate('final_review', 1, 'FINDING_EVIDENCE_INVALID')
+
+    def test_v2_planner_cannot_approve_own_package(self):
+        p = self.complete_ready()
+        p['reviews'] = [self.review(p, 'final', 'planner-agent')]
+        self.commit(p)
+        self.validate('complete', 1, 'REVIEW_OWNER_INVALID')
+        p['reviews'] = [self.review(p, 'final', 'independent')]
+        self.commit(p)
+        self.validate('complete')
+        p['planning_evidence']['evidence_refs'].pop()
+        self.commit(p)
+        self.validate('complete', 1, 'VERIFICATION_INCOMPLETE')
+
+    def test_v2_native_agent_paths_are_opaque_identifiers(self):
+        p = self.complete_ready()
+        p['planning_evidence']['evidence_refs'][-1]['produced_by'] = '/root/planner'
+        p['assignments'][0]['owner_id'] = '/root/implementer'
+        p['assignments'][0]['result_ref']['produced_by'] = '/root/implementer'
+        p['verification'][0]['produced_by'] = '/root/implementer'
+        p['reviews'] = [self.review(p, 'final', '/root/reviewer')]
+        self.commit(p)
+        self.validate('complete')
+        p['reviews'] = [self.review(p, 'final', '/root/planner')]
+        self.commit(p)
+        self.validate('complete', 1, 'REVIEW_OWNER_INVALID')
+
     def test_finding_requires_same_reviewer_resolution(self):
         p = self.complete_ready()
         origin = self.review(p, 'final', 'original', 'origin')
         origin.update(status='corrections required', findings=['F1'])
         p['reviews'].insert(0, origin)
-        p['findings'] = [{'id': 'F1', 'review_id': 'origin', 'criterion': 'FR-001', 'evidence_ref': self.evidence(p['planning_baseline']['id'], p['implementation_snapshot']['id'], 'finding'), 'correction_ref': self.evidence(p['planning_baseline']['id'], p['implementation_snapshot']['id'], 'correction'), 'resolution_review_id': 'review', 'status': 'resolved'}]
+        p['findings'] = [{'id': 'F1', 'review_id': 'origin', 'criterion': 'FR-001', 'evidence_ref': self.finding_evidence(origin), 'correction_ref': self.evidence(p['planning_baseline']['id'], p['implementation_snapshot']['id'], 'correction'), 'resolution_review_id': 'review', 'status': 'resolved'}]
         self.commit(p)
         self.validate('complete', 1, 'FINDING_OPEN')
         p['reviews'][-1]['reviewer_id'] = 'original'
@@ -319,7 +643,7 @@ class StateTests(Fixture):
         p['reviews'].insert(0, origin)
         bid, sid = p['planning_baseline']['id'], p['implementation_snapshot']['id']
         p['reviews'][-1]['findings'] = ['F1']
-        p['findings'] = [{'id': 'F1', 'review_id': 'origin', 'criterion': 'FR-001', 'evidence_ref': self.evidence(bid, sid, 'finding'), 'correction_ref': self.evidence(bid, sid, 'correction'), 'resolution_review_id': 'review', 'status': 'resolved'}]
+        p['findings'] = [{'id': 'F1', 'review_id': 'origin', 'criterion': 'FR-001', 'evidence_ref': self.finding_evidence(origin), 'correction_ref': self.evidence(bid, sid, 'correction'), 'resolution_review_id': 'review', 'status': 'resolved'}]
         def record(status, observation):
             return {'prior_reviewer_id': 'original', 'new_reviewer_id': 'Reviewer', 'unavailability_evidence_ref': self.evidence(bid, sid, 'loss', content=json.dumps({'reviewer_id': 'original', 'status': status, 'observation': observation})), 'pending_scope_review_id': 'review'}
         p['reviewer_history'] = [record('unavailable', 'timeout elapsed')]
@@ -386,7 +710,7 @@ class StateTests(Fixture):
         origin = self.review(p)
         origin.update(status='corrections required', findings=['F1'])
         p['reviews'] = [origin]
-        p['findings'] = [{'id': 'F1', 'review_id': 'review', 'criterion': 'FR-001', 'evidence_ref': self.evidence(p['planning_baseline']['id'], name='finding'), 'correction_ref': None, 'resolution_review_id': None, 'status': 'open'}]
+        p['findings'] = [{'id': 'F1', 'review_id': 'review', 'criterion': 'FR-001', 'evidence_ref': self.finding_evidence(origin), 'correction_ref': None, 'resolution_review_id': None, 'status': 'open'}]
         p['assignments'] = [self.writer(p)]
         self.commit(p)
         self.validate('implementation', 1, 'DEPENDENCY_INCOMPLETE')
@@ -463,7 +787,7 @@ class StateTests(Fixture):
         review = self.review(p)
         review.update(status='corrections required', findings=['F1'])
         p['reviews'] = [review]
-        p['findings'] = [{'id': 'F1', 'review_id': 'review', 'criterion': 'FR-001', 'evidence_ref': self.evidence(p['planning_baseline']['id'], name='finding'), 'correction_ref': None, 'resolution_review_id': None, 'status': 'open'}]
+        p['findings'] = [{'id': 'F1', 'review_id': 'review', 'criterion': 'FR-001', 'evidence_ref': self.finding_evidence(review), 'correction_ref': None, 'resolution_review_id': None, 'status': 'open'}]
         writer = self.writer(p)
         writer['criteria'] = ['FR-002']
         writer['checks'] = ['check-2']

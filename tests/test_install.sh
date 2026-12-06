@@ -8,6 +8,7 @@ temp_root=$(mktemp -d)
 trap 'rm -rf "$temp_root"' EXIT
 distribution="$temp_root/distribution"
 cp -R "$source_root" "$distribution"
+managed_agents=(sdd-reviewer sdd-planner sdd-implementer-main sdd-implementer-simple)
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -26,6 +27,14 @@ assert_file() {
 
 assert_not_exists() {
   [[ ! -e $1 ]] || fail "unexpected path: $1"
+}
+
+assert_managed_profiles() {
+  local home=$1 agent
+  for agent in "${managed_agents[@]}"; do
+    cmp -s "$source_root/agents/$agent.toml" "$home/agents/$agent.toml" ||
+      fail "installed profile differs: $agent"
+  done
 }
 
 test_validation_precedes_writes() {
@@ -60,9 +69,10 @@ test_fresh_install() {
   assert_file "$home/skills/sdd-workflow/SKILL.md"
   local count
   count=$(find "$home/agents" -maxdepth 1 -name 'sdd-*.toml' -type f | wc -l | tr -d ' ')
-  [[ $count == 1 ]] || fail "expected one managed agent, got $count"
+  [[ $count == 4 ]] || fail "expected four managed agents, got $count"
   count=$(find "$home/agents" -maxdepth 1 -name 'sdd-implementer-*.toml' -type f | wc -l | tr -d ' ')
-  [[ $count == 0 ]] || fail "expected zero implementer profiles, got $count"
+  [[ $count == 2 ]] || fail "expected two implementer profiles, got $count"
+  assert_managed_profiles "$home"
   count=$(find "$home/skills/sdd-workflow/references" -maxdepth 1 -name '*.md' -type f | wc -l | tr -d ' ')
   [[ $count == 8 ]] || fail "expected eight references, got $count"
   assert_file "$home/skills/sdd-workflow/references/remote-memory.md"
@@ -88,7 +98,7 @@ test_reinstall_backs_up_managed_destinations() {
 
 test_upgrade_backs_up_and_retires_orchestrator() {
   # Break caught: an upgrade deletes the exact retired file without backup or
-  # leaves it active after installing the one-profile distribution.
+  # leaves it active after installing the four-profile distribution.
   local home="$temp_root/retire-orchestrator"
   local expected="$temp_root/previous-orchestrator.toml"
   mkdir -p "$home/agents"
@@ -104,7 +114,7 @@ test_upgrade_backs_up_and_retires_orchestrator() {
 
 test_upgrade_backs_up_and_retires_high_implementer() {
   # Break caught: the third implementer remains active, or its previous bytes
-  # and the retained profiles are not preserved during a five-to-one upgrade.
+  # and the previous profiles are not preserved during a five-to-four upgrade.
   local home="$temp_root/retire-high"
   local previous="$temp_root/previous-five-agents"
   mkdir -p "$home/agents" "$previous"
@@ -121,10 +131,8 @@ test_upgrade_backs_up_and_retires_high_implementer() {
   done
   assert_not_exists "$home/agents/sdd-implementer-high.toml"
   count=$(find "$home/agents" -maxdepth 1 -name 'sdd-*.toml' -type f | wc -l | tr -d ' ')
-  [[ $count == 1 ]] || fail "upgrade left an incorrect agent count: $count"
-  for agent in sdd-reviewer; do
-    cmp -s "$source_root/agents/$agent.toml" "$home/agents/$agent.toml" || fail "upgraded profile differs: $agent"
-  done
+  [[ $count == 4 ]] || fail "upgrade left an incorrect agent count: $count"
+  assert_managed_profiles "$home"
 }
 
 test_upgrade_removes_retired_reference_after_backup() {
@@ -141,10 +149,7 @@ test_upgrade_removes_retired_reference_after_backup() {
   cmp -s "$expected" "$backup/skills/sdd-workflow/references/luna-lane.md" || fail 'retired reference backup lost original bytes'
   assert_not_exists "$home/skills/sdd-workflow/references/luna-lane.md"
   cmp -s "$source_root/skills/sdd-workflow/SKILL.md" "$home/skills/sdd-workflow/SKILL.md" || fail 'installed skill differs from source'
-  local agent
-  for agent in sdd-reviewer; do
-    cmp -s "$source_root/agents/$agent.toml" "$home/agents/$agent.toml" || fail "installed profile differs: $agent"
-  done
+  assert_managed_profiles "$home"
 }
 
 test_unmanaged_agents_are_unchanged() {
@@ -176,7 +181,7 @@ test_dry_run_reports_retirement_and_writes_nothing() {
   run_install "$home" --dry-run >"$temp_root/dry-run.out"
   grep -F 'would retire sdd-orchestrator.toml' "$temp_root/dry-run.out" >/dev/null || fail 'dry-run did not report orchestrator retirement'
   grep -F 'would retire sdd-implementer-high.toml' "$temp_root/dry-run.out" >/dev/null || fail 'dry-run did not report high implementer retirement'
-  grep -F '1 managed agents' "$temp_root/dry-run.out" >/dev/null || fail 'dry-run reported incorrect agent count'
+  grep -F '4 managed agents' "$temp_root/dry-run.out" >/dev/null || fail 'dry-run reported incorrect agent count'
   [[ $(cksum "$home/agents/sdd-orchestrator.toml") == "$before" ]] || fail 'dry-run changed retired agent'
   [[ $(cksum "$home/agents/sdd-implementer-high.toml") == "$high_before" ]] || fail 'dry-run changed retired high implementer'
   [[ $(cksum "$home/skills/sdd-workflow/references/luna-lane.md") == "$reference_before" ]] || fail 'dry-run changed retired reference'
@@ -187,7 +192,7 @@ test_dry_run_reports_retirement_and_writes_nothing() {
 test_upgrade_known_layouts_and_rollback() {
   local count agent backup scenario_home original restored index
   local names=(sdd-reviewer sdd-planner sdd-implementer-simple sdd-implementer-main sdd-implementer-high sdd-orchestrator)
-  for count in 4 5 6; do
+  for count in 1 4 5 6; do
     scenario_home="$temp_root/layout-$count"
     original="$temp_root/original-$count"
     restored="$temp_root/restored-$count"
@@ -204,8 +209,8 @@ test_upgrade_known_layouts_and_rollback() {
     run_install "$scenario_home" >"$temp_root/layout-$count.out"
     backup=$(find "$scenario_home/backups" -type d -name 'sdd-workflow-*' -print -quit)
     [[ -n $backup ]] || fail "missing layout-$count backup"
-    cmp -s "$source_root/agents/sdd-reviewer.toml" "$scenario_home/agents/sdd-reviewer.toml" || fail 'new Reviewer differs'
-    for agent in sdd-planner sdd-implementer-main sdd-implementer-simple sdd-implementer-high sdd-orchestrator; do
+    assert_managed_profiles "$scenario_home"
+    for agent in sdd-implementer-high sdd-orchestrator; do
       assert_not_exists "$scenario_home/agents/$agent.toml"
     done
     [[ $(cat "$scenario_home/agents/sdd-custom.toml") == unmanaged-custom-bytes ]] || fail 'custom profile changed'
@@ -232,4 +237,4 @@ test_upgrade_removes_retired_reference_after_backup
 test_unmanaged_agents_are_unchanged
 test_dry_run_reports_retirement_and_writes_nothing
 test_upgrade_known_layouts_and_rollback
-printf 'install tests passed (12 scenarios including legacy rollback)\n'
+printf 'install tests passed (13 scenarios including legacy rollback)\n'

@@ -4,7 +4,7 @@ Use these ordered recipes for every role handoff. Keep each field present, conci
 
 ## Cycle Identity Handoff
 
-Create this block once from root-owned values and reuse it byte for byte for every Main and Reviewer action. Values are literal and must not be abbreviated, summarized, converted to labels, or reconstructed from the manifest. Keep `artifact_directory` relative to `speckit_root`.
+Create this block once from Main's values and reuse it byte for byte for each role. Values stay literal and independent of the manifest. Keep `artifact_directory` relative to `speckit_root`.
 
 ```text
 manifest: <exact absolute sdd-cycle.json path, or pending before first creation>
@@ -26,9 +26,9 @@ The block must not be abbreviated in a retry or follow-up. Add action-specific s
 state: <current normative lifecycle state>
 transition: <proposed next state and triggering condition>
 sources: <source, access method, evidence or limitation>
-routing: <Main, independent Reviewer or useful optional capability, bounded task and evidence>
+routing: <native Planner, default/mechanical Implementer or independent Reviewer, bounded task and evidence>
 delegation: <native agent ID and reference to its latest Delegation Record, or none>
-gates: <risk assessment, conditional planning review, cycle/state validation, frozen artifact baseline, and validity>
+gates: <risk assessment, conditional planning review, user plan and strategy approval, cycle/state validation and current frozen baseline>
 blockers: <condition, evidence, impact, owner, and required resolution>
 user_attention: <none, or reference to an unavoidable User Attention Request>
 risks: <known risk, likelihood or impact, and mitigation>
@@ -79,7 +79,7 @@ local_cleanup: <exact deleted or retained paths and reason; never implied>
 
 ## User Attention Request
 
-Use only when the unavoidable-user-owned-blocker predicate in [Lifecycle and Gates](lifecycle-and-gates.md) is satisfied. Internal role blockers and routine corrections use the normal result contracts instead. Do not ask for a plan approval or permission already supplied.
+Use for a material decision, essential access or authority under [Lifecycle and Gates](lifecycle-and-gates.md). Ask for the plan and test strategy approval in one request. Reuse an applicable decision already supplied. Internal blockers and routine corrections follow the normal result contracts.
 
 ```text
 blocker: <necessary action that cannot safely proceed>
@@ -96,10 +96,12 @@ Record the answer as a scoped cycle decision, revalidate any changed baseline, a
 
 Keep one compact record per native agent in the root chat, linked from Cycle Status. Fill requested values before spawning and update observed values only when runtime evidence becomes available. Reuse its agent ID on follow-ups rather than repeating the record. This is not a new governed artifact and must not change the manifest, approved baseline, or Cycle Identity Handoff. Do not create another agent or review to gather this metadata.
 
+Use the exact runtime agent ID, including native identifiers such as `/root/planner`. Agent IDs in assignment ownership, evidence provenance and review records are opaque identifiers. Resolve files only from the separate path fields.
+
 ```text
 agent_id: <runtime agent identifier; pending before spawn; not verified if unavailable>
-requested_role: <Reviewer or optional capability>
-requested_model: <Reviewer profile or actual optional capability>
+requested_role: <exact native sdd-* profile>
+requested_model: <model from that profile>
 requested_effort: <configured requested effort when exposed>
 selection_evidence: <supported tool/profile arguments actually used, or blocking limitation>
 context_policy: <none | recent | all | not verified>
@@ -111,9 +113,11 @@ runtime_evidence: <agent-linked metadata source and observed values, or not veri
 configuration_status: <verified | not verified | mismatch | blocked>
 ```
 
-`verified` requires matching runtime evidence for the effective model and effort and a supported context selection. `not verified` identifies missing observability, not permission to invent evidence. A confirmed contrary value takes `mismatch` precedence even when other values are unavailable; `blocked` records inability to apply the required profile or maintain the source boundary before delegation. These are configuration diagnostics, not Reviewer verdicts or lifecycle states; they neither grant nor replace any approval. Keep the actual blocker in Cycle Status when one exists. Task-specific briefs and every required literal identity field remain mandatory even when history is inherited.
+`verified` requires matching runtime evidence for the effective model and effort and a supported context selection. Use `not verified` for missing observability. A confirmed contrary value takes `mismatch` precedence. Use `blocked` if the required profile or source boundary cannot be applied. Pause the affected assignment for mismatch or blocked and record the recovery attempt in Cycle Status. These observations confer no approval. Every role receives the literal identity and a bounded brief.
 
 ## Planning Evidence
+
+Preserve the accepted original Planner result at the current planning baseline under `planning_evidence.evidence_refs` using kind `planner_result` and the native agent ID as producer. Main records its own boundary and coherence checks alongside it. Every eligible v2 plan has one original Planner result. A Reviewer must be independent of that planner and of the implementers.
 
 ```text
 cycle_id: <generated cycle identity from sdd-cycle.json>
@@ -135,15 +139,18 @@ blockers: <unresolved condition, evidence, recovery tried, impact, and accountab
 ## Writing Assignment
 
 ```text
+profile: <sdd-implementer-main or sdd-implementer-simple, with routing evidence>
 objective: <bounded behavior or outcome from an approved task>
 criteria: <applicable approved criterion identifiers and expected evidence>
 owned paths: <exclusive exact paths or path boundaries permitted for this assignment>
 prohibited paths: <exact paths or boundaries reserved for others or outside scope>
 dependencies: <completed prerequisites and permitted interfaces>
-base state: <branch/worktree/revision, current artifact baseline and eligibility, workspace condition>
+base state: <branch/worktree/revision, current artifact baseline, state validation and plan_authorization evidence, workspace condition>
 checks: <tests, builds, lint, inspection, and expected result>
 delivery contract: <Implementation Evidence fields, evidence location, and handoff recipient>
 ```
+
+Include the selected profile and the actual native agent ID as the assignment's profile and owner_id in v2 state. Record closure with the original result or observed stop evidence in a committed event before another writer takes overlapping paths. Reserve the cycle control store, official package and exact bootstrap to their respective owners. Link each delivered task to the completed implementer assignment's original result_ref under the current planning baseline. An implementer may use a read-only assignment for a verification-only delivery.
 
 ## Implementation Evidence
 
@@ -151,6 +158,7 @@ delivery contract: <Implementation Evidence fields, evidence location, and hando
 changed paths: <exact paths changed by this delivery>
 historical_reads: <none, or exact Historical Read Records for bounded remote lookups>
 behavior: <criterion-to-observed-behavior mapping>
+tdd: <criterion, expected failure before product edits with command/result, passing check and checked versions, or mechanical verification rationale>
 checks: <exact command or inspection, exit status/output evidence, and checked baseline>
 blockers: <condition, evidence, recovery tried, impact, and accountable next action>
 residual risk: <remaining risk, affected criterion, and mitigation or follow-up>
@@ -167,7 +175,7 @@ historical_reads: <none, or exact Historical Read Records for bounded remote loo
 changed_paths: <exact paths changed by the reviewed delivery, or none for a planning-package review>
 scope: <artifact set, delivery, or integrated result reviewed plus baseline identity>
 criterion evidence: <criterion-to-source, artifact, code, test, or observed-result mapping>
-findings: <severity, affected criterion, evidence, and required correction>
+findings: <structured confirmed findings with reviewed location, impact, concrete case and expected correction>
 commands: <exact read-only command or inspection and result>
 cycle_validation_command: <exact validate_cycle.py command with manifest, expected workspace, cycle ID, SpecKit root, primary source, each repeatable source ID, artifact directory, and exactly one new-cycle or expected-continuation identity>
 cycle_validation_result: <exit status plus concise stdout or stderr evidence>
@@ -182,10 +190,22 @@ Select exactly one Reviewer status:
 - `corrections required`: one or more findings require a change before approval; the root chat routes bounded correction automatically.
 - `conditionally verified`: an environmental or access condition prevented a required check from completing; list it under `conditioned checks`. This status records incomplete verification and satisfies no approval gate. Resolve checks internally whenever the authorized runtime permits them.
 
-## Operational state and read-only CLI
-Main alone persists .sdd/cycles/<cycle_id>/state.json, events/ and evidence/ outside the governed manifest. Follow schemas/operational-state.schema.json and scripts/validate_state.py --help. The JSON schema is shipped under the skill root. Required fields include resume_state/correction_origin, planning_evidence/task_progress/verification_requirements, risk, versions, assignments, verification, reviews/findings and history. Pending progress is never an approved review. Only approved current independent final review with passing required checks and resolved findings permits complete.
+For each confirmed finding return one JSON object with exactly `id`, `review_id`, `criterion`, `severity`, `path`, `line`, `impact`, `case` and `expected_correction`. Use a workspace-relative path and a positive one-based line from the reviewed version. For missing work cite the controlling criterion or contract line. The `case` object has nonempty `steps`, `observed` and `expected` strings. A case may reference a concrete execution or source inspection as long as it shows the discrepancy. Required evidence that could not be obtained goes in conditioned checks.
 
-The external identity flags match validate_cycle.py; use --state with --transition to inspect eligibility, or read-only --capture planning|product. Product capture requires --base-revision and one --snapshot-scope regular JSON file in exact cycle evidence/: {schema_version:1,required_inputs:[relative-path],excluded_outputs:[{path:relative-path,kind:build|cache|temp,reason:nonempty-string}]}. No other input/exclusion flag family. Capture never writes or emits product contents. Main stores returned inventory/id. Scope hash is control metadata in snapshot exclusions, not a generated-output permission.
+Main stores the original finding object under evidence/ with kind `review_finding`, the native Reviewer's ID and the originating review's exact planning and product versions. Add that same reference to the original review's evidence_refs and to the finding's evidence_ref. Preserve it when applying or resolving corrections. The referencing IDs and criterion must match the original object.
+
+## Operational state and read-only CLI
+Main alone persists state.json, events/ and evidence/ inside .sdd/cycles/<cycle_id>/ and outside the governed manifest. Create new cycles with operational schema_version 2 in the checkpoint, payload and every event. Keep existing version 1 cycles on their original workflow version for execution. Use `--state` with `--inspect` to check their history and evidence, without advancing them. The schema and CLI also describe `--state` with `--transition` for v2 eligibility and `--capture` for snapshots.
+
+### User approval for v2
+
+Keep `plan_authorization` null until the user explicitly approves the technical plan and test strategy. Main preserves that decision as a JSON evidence file recorded by `Main`, of kind `plan_user_decision`, with exactly `cycle_id`, `planning_baseline_id`, `decision` (the value `approved`), `message_ref`, `scope` and `test_strategy`. Record the actual user message or its stable reference. The current record has `approved_baseline_id`, `applicable_baseline_id`, `decision_ref` and `equivalence_ref`. Set both IDs to the approved plan hash and leave `equivalence_ref` null for a direct approval. The decision ref carries the approved planning ID and a null implementation snapshot.
+
+After an editorial change, Main compares the actual terms across both versions, preserves the original decision, and records the applicable new ID and a `plan_editorial_equivalence` evidence ref. Its JSON has exactly `cycle_id`, `approved_baseline_id`, `applicable_baseline_id`, `assessment` (the value `unchanged`) and `reason` explaining the compared changes. Main records the original direct approval in committed history before carrying it forward. Preserve its decision reference during an editorial comparison. Clearing or replacing the decision ends that approval's continuity. The equivalence ref carries the new planning ID and a null implementation snapshot. Material changes require renewed user approval. When planning review applies, the current independent verdict is still required on the exact new baseline. Main checks the actual decision and semantic equivalence.
+
+### Snapshot verification
+
+The external identity flags match validate_cycle.py. Product capture requires --base-revision and one --snapshot-scope regular JSON file in exact cycle evidence/: {schema_version:1,required_inputs:[relative-path],excluded_outputs:[{path:relative-path,kind:build|cache|temp,reason:nonempty-string}]}. No other input/exclusion flag family. Capture never writes or emits product contents. Main stores returned inventory/id. Scope hash is control metadata in snapshot exclusions, not a generated-output permission.
 
 Scope version 1 retains exactly those three fields and its existing snapshot shape/identity. Opt-in version 2 requires exactly `schema_version`, `required_inputs`, `required_file_aliases` and `excluded_outputs`; the new field is an array of unique literal relative UTF-8 paths. Declare canonical source files/trees as ordinary required inputs and consumed file aliases separately. Alias declarations cannot overlap each other, ordinary required inputs, active controls or output exclusions. Parents must be existing nonsymlink directories and the final alias entry must be a symlink. Its raw relative UTF-8 POSIX target is validated component by component with `lstat` before collapsing parent steps: intermediate symlink/missing/non-directory components and workspace escape fail immediately, including escape followed by return or a symlink then `..`. Real-directory then parent steps and `.` are permitted when every traversed parent is safe. The final target must be a nonsymlink regular workspace file already in the expanded required input set. Absolute, dangling, chained and directory bindings fail; no generic symlink traversal is enabled.
 

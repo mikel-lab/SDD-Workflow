@@ -130,6 +130,8 @@ def validate_cycle(
     expected_source_ids: list[str],
     expected_continuation_of: str | None,
     require_tasks: bool,
+    *,
+    require_active_feature: bool = True,
 ) -> list[str]:
     errors: list[str] = []
     try:
@@ -221,19 +223,20 @@ def validate_cycle(
             f"declared {sorted(listed_paths)}, found {sorted(actual)}"
         )
 
-    feature_path = speckit_root / ".specify/feature.json"
-    if feature_path.is_symlink():
-        errors.append(f"symlink is not allowed: {feature_path}")
-    else:
-        try:
-            feature = load_json(feature_path)
-            active_directory = feature.get("feature_directory")
-            if not isinstance(active_directory, str):
-                errors.append("active feature file must contain feature_directory")
-            elif resolve_inside(speckit_root, active_directory).resolve() != artifact_dir.resolve():
-                errors.append("active feature does not match the declared artifact directory")
-        except ValueError as error:
-            errors.append(str(error))
+    if require_active_feature:
+        feature_path = speckit_root / ".specify/feature.json"
+        if feature_path.is_symlink():
+            errors.append(f"symlink is not allowed: {feature_path}")
+        else:
+            try:
+                feature = load_json(feature_path)
+                active_directory = feature.get("feature_directory")
+                if not isinstance(active_directory, str):
+                    errors.append("active feature file must contain feature_directory")
+                elif resolve_inside(speckit_root, active_directory).resolve() != artifact_dir.resolve():
+                    errors.append("active feature does not match the declared artifact directory")
+            except ValueError as error:
+                errors.append(str(error))
 
     for relative, path in listed_paths.items():
         if not path.is_file():

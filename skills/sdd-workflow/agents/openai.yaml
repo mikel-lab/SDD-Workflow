@@ -1,4 +1,6 @@
 interface:
   display_name: "SDD Workflow"
-  short_description: "Main ejecuta SDD con revisión independiente"
+  short_description: "SDD con cuatro agentes y revisión independiente"
   default_prompt: "Usa $sdd-workflow para completar esta tarea dentro de su alcance, respetando los gates y la revisión independiente."
+policy:
+  allow_implicit_invocation: false

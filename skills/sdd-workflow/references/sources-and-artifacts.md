@@ -50,7 +50,7 @@ Classify a question as blocking when implementing without its answer could mater
 - a technical decision that is difficult to reverse;
 - a material contradiction between authoritative sources that the available evidence cannot resolve.
 
-Do not select an outcome in a blocking category because it appears safer, more conservative, more reversible, or more convenient. For example, ambiguity between soft deletion and hard deletion requires a decision because it changes persistence and externally visible semantics. A request to avoid questions or meet a deadline does not supply that decision. While blocked, limit any preparatory plan to reversible work that encodes none of the candidate policies. The Main returns the minimum specific question, evidence reviewed, and why the answer is unavoidable; only the Main asks the user. Do not ask the user to approve the SDD plan or choose routine, inferable, or reversible implementation details.
+Report a material ambiguity and its evidence to Main. Main asks the user only for the specific missing decision. Limit preparatory work to reversible steps while awaiting it. Main presents the technical plan and test strategy together for approval and handles routine, inferable implementation details within the agreed scope.
 
 Resolve inferable naming, organization, style, minor visual details, and reversible technical choices autonomously. Record each non-blocking assumption exactly as:
 
@@ -111,11 +111,11 @@ The set is dynamic, not a fixed checklist. The root chat records exact generated
 
 ## Pre-Gate Write Boundary
 
-Before the implementation gate opens, confine writes to official SDD artifacts beneath the assigned `artifact_directory`, with one exact bootstrap exception: the official `speckit-specify` action may create or update `<speckit_root>/.specify/feature.json` to persist the assigned feature directory. Include that exact path in the Main's `changed_paths`, the root chat's independent boundary validation, and the frozen planning baseline when it was created or changed. No other path under `.specify/` is writable through this exception.
+Before the implementation gate opens, confine planning writes to official SDD artifacts beneath the assigned `artifact_directory`. The official `speckit-specify` action may also create or update the exact `<speckit_root>/.specify/feature.json` bootstrap to persist the assigned feature directory. Include that path in the planner's `changed_paths`, Main's boundary validation and the frozen planning baseline when it changed. No other path under `.specify/` is writable through this exception.
 
-Main creation and correction actions may write within that governed boundary. Only `speckit-specify` may use the bootstrap exception; later Main corrections must not edit `.specify/feature.json` directly. `speckit-analyze` and every Reviewer action remain read-only.
+The assigned planner creates or corrects files within that governed boundary. Only `speckit-specify` may use the bootstrap exception. `speckit-analyze` and every Reviewer action remain read-only.
 
 Treat application source, tests, resources, configuration, generated product files, and documentation outside the assigned `artifact_directory` as read-only. If a write occurs outside the boundary, stop, report the exact changed path and state, and preserve evidence without destructive cleanup. Resume only after the scope and workspace state are safely resolved.
 
 ## Local operational boundary
-Main may also write only the exact assigned per-cycle state/events/evidence paths under Contracts; this is outside frozen planning, not arbitrary .sdd/ configuration. Product eligibility follows risk-conditional planning review; normal low-risk cycles do not require planning approval. Changed planning is revalidated/reclassified.
+Main may also write only the exact assigned per-cycle state/events/evidence paths under Contracts. Product eligibility requires user approval of the applicable technical plan and test strategy, plus independent planning review for risk. Changed planning is revalidated and risk is reassessed.

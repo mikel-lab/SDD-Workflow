@@ -40,6 +40,7 @@ CODE_PHASES = {'implementation', 'implementation_review', 'implementation_correc
 PASSING_PHASES = {'final_review', 'complete'}
 EVIDENCE_KEYS = {'id', 'path', 'sha256', 'kind', 'produced_by', 'planning_baseline_id',
                  'implementation_snapshot_id'}
+IMPLEMENTER_PROFILES = {'sdd-implementer-main', 'sdd-implementer-simple'}
 
 
 class Invalid(Exception):
@@ -228,7 +229,8 @@ class Context:
             absolute_regular(safe_path(self.artifact_root, name))
         errors = validate_cycle(args.manifest, self.workspace, args.expected_source,
                                 args.expected_cycle_id, self.speckit, args.expected_artifact_directory,
-                                args.expected_source_id, args.expected_continuation_of, False)
+                                args.expected_source_id, args.expected_continuation_of, False,
+                                require_active_feature=not args.inspect)
         require(not errors, 'IDENTITY_MISMATCH', args.manifest, '; '.join(errors))
         self.control_relative = '.sdd/cycles/' + args.expected_cycle_id
         self.control = safe_path(self.workspace, self.control_relative)
@@ -577,6 +579,11 @@ class Validator:
     def record_schema(self, value, definition):
         schema_check(value, self.definitions[definition], self.definitions)
 
+    @staticmethod
+    def versioned_payload(payload, path):
+        require(('plan_authorization' in payload) == (payload['schema_version'] == 2),
+                'SCHEMA_INVALID', path, 'plan_authorization is required exactly for version 2 state')
+
     def history(self, state_path):
         expected = self.context.control / 'state.json'
         require(state_path == expected, 'IDENTITY_MISMATCH', state_path,
@@ -585,6 +592,7 @@ class Validator:
         state = strict_json(state_path)
         schema_check(state, self.schema, self.definitions)
         payload = {k: v for k, v in state.items() if k != 'last_event'}
+        self.versioned_payload(payload, state_path)
         head = state['last_event']
         require(head['file'] == f"events/{head['seq']}-{head['hash']}.json", 'STATE_HISTORY_INVALID',
                 'last_event.file', 'head filename does not match sequence and hash')
@@ -596,12 +604,15 @@ class Validator:
             try:
                 event = strict_json(path)
                 self.record_schema(event, 'event')
+                self.versioned_payload(event['payload'], name)
                 datetime.fromisoformat(event['recorded_at'].replace('Z', '+00:00'))
             except (Invalid, ValueError) as error:
                 raise Invalid('STATE_HISTORY_INVALID', name, f'invalid committed event: {error}') from error
             require(event['seq'] == seq and event['cycle_id'] == payload['cycle_id'] and
                     digest(event) == expected_hash and digest(event['payload']) == event['payload_hash'],
                     'STATE_HISTORY_INVALID', name, 'event sequence/identity/content hash mismatch')
+            require(event['schema_version'] == event['payload']['schema_version'] == payload['schema_version'],
+                    'STATE_HISTORY_INVALID', name, 'checkpoint and event versions must match')
             require((seq == 1) == (event['previous_event_hash'] is None), 'STATE_HISTORY_INVALID', name,
                     'invalid first/predecessor event link')
             chain.append(event)
@@ -616,6 +627,8 @@ class Validator:
                         'committed history has an invalid lifecycle edge')
             require(old['identity'] == new['identity'] and old['cycle_id'] == new['cycle_id'],
                     'STATE_HISTORY_INVALID', current['seq'], 'cycle identity changed in history')
+            if new['schema_version'] == 2:
+                self.writer_history(old, new, current['seq'])
             old_reviews = old['reviews']
             require(new['reviews'][:len(old_reviews)] == old_reviews, 'STATE_HISTORY_INVALID', current['seq'],
                     'original reviewer results must remain unchanged and ordered in committed history')
@@ -654,6 +667,25 @@ class Validator:
             if entry.name not in committed:
                 self.uncommitted.append(entry.name)
         return payload, chain
+
+    def writer_history(self, old, new, seq):
+        previous = [a for a in old['assignments'] if a['mode'] == 'write' and a['status'] == 'active']
+        current = {a['id']: a for a in new['assignments']}
+        mutable = {'status', 'result_ref'}
+        for writer in previous:
+            next_record = current.get(writer['id'])
+            require(next_record is not None and
+                    {k: v for k, v in writer.items() if k not in mutable} ==
+                    {k: v for k, v in next_record.items() if k not in mutable},
+                    'STATE_HISTORY_INVALID', seq, 'active writer cannot disappear or change its brief')
+            if next_record['status'] != 'active':
+                require(next_record['result_ref'] is not None, 'STATE_HISTORY_INVALID', seq,
+                        'closing an active writer requires recorded outcome or stop evidence')
+                self.evidence(next_record['result_ref'], f"event[{seq}].assignments.{writer['id']}")
+            require(not any(a['id'] != writer['id'] and a['mode'] == 'write' and a['status'] == 'active' and
+                            any(overlaps(left, right) for left in writer['owned_paths'] for right in a['owned_paths'])
+                            for a in current.values()),
+                    'STATE_HISTORY_INVALID', seq, 'writer closure must be committed before overlapping reassignment')
 
     @staticmethod
     def edge_allowed(payload, target):
@@ -705,6 +737,74 @@ class Validator:
             for index, child in enumerate(value):
                 self.inspect_all_evidence(child, f'{path}[{index}]')
 
+    def structured_evidence(self, ref, path, baseline, snapshot, kind, producer):
+        if not self.check(ref['kind'] == kind and ref['produced_by'] == producer,
+                          'VERIFICATION_INCOMPLETE', path, 'evidence kind or producer mismatch'):
+            return None
+        if not self.evidence(ref, path, baseline, snapshot, True):
+            return None
+        try:
+            return strict_json(safe_path(self.context.control, ref['path']))
+        except Invalid as error:
+            self.error('VERIFICATION_INCOMPLETE', path, error.message)
+            return None
+
+    def plan_authorization(self, payload, bid, history, path='plan_authorization'):
+        code = 'PLAN_AUTHORIZATION_REQUIRED'
+        authorization = payload['plan_authorization']
+        if not self.check(authorization is not None and bid is not None and
+                          authorization['applicable_baseline_id'] == bid,
+                          code, path, 'current plan and test strategy require explicit user approval'):
+            return
+        approved = authorization['approved_baseline_id']
+        ref = authorization['decision_ref']
+        decision = self.structured_evidence(ref, path, approved, None, 'plan_user_decision', 'Main')
+        terms = ('message_ref', 'scope', 'test_strategy')
+        if not self.check(
+            isinstance(decision, dict) and decision.keys() == {
+                'cycle_id', 'planning_baseline_id', 'decision', *terms
+            } and decision['cycle_id'] == payload['cycle_id'] and
+            decision['planning_baseline_id'] == approved and decision['decision'] == 'approved' and
+            all(isinstance(decision[key], str) and decision[key].strip() for key in terms),
+            code, path, 'original user decision must identify the cycle, approved baseline and terms'
+        ):
+            return
+        equivalence = authorization['equivalence_ref']
+        if approved == bid:
+            self.check(equivalence is None, code, path, 'direct approval must not carry equivalence')
+            return
+        original = {**authorization, 'applicable_baseline_id': approved, 'equivalence_ref': None}
+        continuous = False
+        if equivalence is not None:
+            for event in reversed(history):
+                prior = event['payload']
+                record = prior['plan_authorization']
+                if record is None or record['decision_ref'] != ref:
+                    break
+                if record == original and (prior['planning_baseline'] or {}).get('id') == approved:
+                    continuous = True
+                    break
+        if not self.check(continuous, code, path, 'editorial carry-forward requires continuous committed approval'):
+            return
+        assessment = self.structured_evidence(
+            equivalence, path, bid, None, 'plan_editorial_equivalence', 'Main')
+        self.check(isinstance(assessment, dict) and assessment.keys() == {
+            'cycle_id', 'approved_baseline_id', 'applicable_baseline_id', 'assessment', 'reason'
+        } and assessment['cycle_id'] == payload['cycle_id'] and
+            assessment['approved_baseline_id'] == approved and assessment['applicable_baseline_id'] == bid and
+            assessment['assessment'] == 'unchanged' and
+            isinstance(assessment['reason'], str) and assessment['reason'].strip(),
+            code, path, 'editorial comparison must tie both baselines to the unchanged approved terms')
+
+    def historical_authorizations(self, history):
+        for index, event in enumerate(history[:-1]):
+            payload = event['payload']
+            if payload['state'] in CODE_PHASES or any(
+                a['mode'] == 'write' and a['status'] == 'active' for a in payload['assignments']
+            ):
+                bid = (payload['planning_baseline'] or {}).get('id')
+                self.plan_authorization(payload, bid, history[:index], f"event[{event['seq']}].plan_authorization")
+
     def identity(self, payload):
         expected = self.context.identity
         identity = payload['identity']
@@ -755,6 +855,9 @@ class Validator:
                           'VERIFICATION_INCOMPLETE', 'planning', 'complete planning records required'):
             return None, set(), set(), False
         bid = baseline['id']
+        if not self.check({'spec.md', 'plan.md', 'tasks.md'} <= set(self.context.manifest['artifacts']),
+                          'VERIFICATION_INCOMPLETE', 'planning', 'official spec, plan and tasks are required'):
+            return bid, set(), set(), False
         self.check(baseline == self.context.planning(), 'BASELINE_STALE', 'planning_baseline',
                    'planning inventory/bootstrap bytes differ from frozen baseline')
         criteria, tasks = self.identifiers()
@@ -775,6 +878,10 @@ class Validator:
                    'every task needs criterion coverage')
         self.check(bool(evidence['evidence_refs']), 'VERIFICATION_INCOMPLETE', 'planning_evidence.evidence_refs',
                    'planning coherence requires original evidence')
+        planners = [ref for ref in evidence['evidence_refs'] if ref['kind'] == 'planner_result']
+        self.check(len(planners) == 1 and planners[0]['produced_by'] != 'Main',
+                   'VERIFICATION_INCOMPLETE', 'planning_evidence.evidence_refs',
+                   'one original native Planner result is required')
         for ref in evidence['evidence_refs']:
             self.evidence(ref, 'planning_evidence.evidence_refs', bid, None, True)
         self.check(risk['planning_baseline_id'] == bid, 'BASELINE_STALE', 'risk_assessment', 'risk baseline stale')
@@ -812,6 +919,9 @@ class Validator:
         for assignment in assignments.values():
             for path in [*assignment['owned_paths'], *assignment['prohibited_paths']]:
                 safe_path(self.context.workspace, path)
+            if assignment['mode'] == 'write':
+                self.check(assignment.get('profile') in IMPLEMENTER_PROFILES and assignment['owner_id'] != 'Main',
+                           'ASSIGNMENT_OWNER_INVALID', assignment['id'], 'product writer requires native implementer')
             if assignment['mode'] != 'write' or assignment['status'] != 'active':
                 continue
             active.append(assignment)
@@ -838,9 +948,13 @@ class Validator:
             self.check(not any(overlaps(o, p) for o in assignment['owned_paths']
                                for p in assignment['prohibited_paths']), 'OWNERSHIP_OVERLAP', assignment['id'],
                        'prohibited paths override owned boundary')
-            self.check(not any(overlaps(o, self.context.args.expected_artifact_directory)
-                               for o in assignment['owned_paths']) if self.context.speckit == self.context.workspace else True,
-                       'OWNERSHIP_OVERLAP', assignment['id'], 'writer overlaps frozen planning artifacts')
+            reserved = (self.context.control.parent, self.context.artifact_root,
+                        self.context.speckit / '.specify/feature.json')
+            self.check(not any(
+                owned == path or owned in path.parents or path in owned.parents
+                for owned in (self.context.workspace / name for name in assignment['owned_paths'])
+                for path in reserved
+            ), 'OWNERSHIP_OVERLAP', assignment['id'], 'writer overlaps operational control or planning paths')
         for index, left in enumerate(active):
             for right in active[index + 1:]:
                 self.check(not any(overlaps(a, b) for a in left['owned_paths'] for b in right['owned_paths']),
@@ -875,8 +989,15 @@ class Validator:
             pending.append((review, affected or set(criteria)))
         return pending
 
-    def review_independence(self, payload):
+    def review_independence(self, payload, history):
         writers = {'Main'} | {a['owner_id'] for a in payload['assignments'] if a['mode'] == 'write'}
+        for event in history:
+            recorded = event['payload']
+            writers.update(a['owner_id'] for a in recorded['assignments'] if a['mode'] == 'write')
+            planning = recorded['planning_evidence']
+            if planning:
+                writers.update(ref['produced_by'] for ref in planning['evidence_refs']
+                               if ref['kind'] == 'planner_result')
         finding_statuses = {f['id']: f['status'] for f in payload['findings']}
         for review in payload['reviews']:
             if review['status'] == 'approved':
@@ -885,7 +1006,7 @@ class Validator:
                            'VERIFICATION_INCOMPLETE', review['id'],
                            'approved verdict cannot retain unresolved findings or conditioned checks')
             self.check(review['reviewer_id'] not in writers, 'REVIEW_OWNER_INVALID', review['id'],
-                       'reviewer is Main or a writer of reviewed result')
+                       'reviewer is Main, a planner or an implementation writer')
             self.check(bool(review['evidence_refs']) and all(e['produced_by'] == review['reviewer_id']
                        for e in review['evidence_refs']), 'REVIEW_OWNER_INVALID', review['id'],
                        'original reviewer output/provenance required')
@@ -987,12 +1108,44 @@ class Validator:
                            'check must pass current criterion/version/dependency coverage (or assessed equivalence)')
                 self.evidence(check, check_id)
 
-    def findings(self, payload, bid, sid, complete):
+    def finding_evidence(self, finding, origin):
+        ref = finding['evidence_ref']
+        address = finding['id']
+        code = 'FINDING_EVIDENCE_INVALID'
+        if not self.check(ref in origin['evidence_refs'], code, address,
+                          'finding evidence must be part of the original review'):
+            return
+        record = self.structured_evidence(ref, address, origin['planning_baseline_id'],
+                                          origin['implementation_snapshot_id'],
+                                          'review_finding', origin['reviewer_id'])
+        text_fields = ('severity', 'impact', 'expected_correction')
+        if not self.check(
+            isinstance(record, dict) and record.keys() == {
+                'id', 'review_id', 'criterion', 'path', 'line', 'case', *text_fields
+            } and all(record[key] == finding[key] for key in ('id', 'review_id', 'criterion')) and
+            all(isinstance(record[key], str) and record[key].strip() for key in text_fields) and
+            type(record['line']) is int and record['line'] > 0,
+            code, address, 'finding requires matching identity, severity, location, impact and correction'
+        ):
+            return
+        try:
+            relative_path(record['path'])
+        except Invalid:
+            self.error(code, address, 'finding path must be relative to the reviewed workspace')
+        case = record['case']
+        self.check(isinstance(case, dict) and case.keys() == {'steps', 'observed', 'expected'} and
+                   all(isinstance(value, str) and value.strip() for value in case.values()),
+                   code, address, 'finding requires a concrete case with steps, observed and expected results')
+
+    def findings(self, payload, bid, sid, complete, known_criteria):
         reviews = {r['id']: r for r in payload['reviews']}
         for finding in payload['findings']:
             origin = reviews.get(finding['review_id'])
-            self.check(origin is not None and finding['id'] in origin['findings'], 'FINDING_OPEN', finding['id'],
-                       'finding must resolve to originating review')
+            if self.check(origin is not None and finding['id'] in origin['findings'], 'FINDING_OPEN',
+                          finding['id'], 'finding must resolve to originating review'):
+                self.finding_evidence(finding, origin)
+                self.check(finding['criterion'] in known_criteria.get(origin['planning_baseline_id'], ()),
+                           'FINDING_EVIDENCE_INVALID', finding['id'], 'criterion absent from reviewed baseline')
             if finding['status'] == 'corrected':
                 self.evidence(finding['correction_ref'], finding['id'])
             if finding['status'] == 'resolved':
@@ -1048,7 +1201,7 @@ class Validator:
             return full and ('planning' in scope or 'package' in scope)
         return full and ('scope' in scope or 'pending' in scope or 'criteria' in scope)
 
-    def phase(self, payload, target):
+    def phase(self, payload, target, history):
         self.identity(payload)
         self.unique_records(payload)
         self.inspect_all_evidence(payload)
@@ -1071,10 +1224,16 @@ class Validator:
         elif phase != 'verification':
             self.check(origin is None, 'SCHEMA_INVALID', 'correction_origin', 'origin only belongs to correction/reverification')
         # Returning to planning cannot bypass corruption/current phase gates, but intake/planning permit pending.
-        required_planning = phase in READY_PLANNING or target in READY_PLANNING
+        replanning = target == 'planning' and phase in CODE_PHASES
+        required_planning = not replanning and (phase in READY_PLANNING or target in READY_PLANNING)
         bid, criteria, tasks, review_required = self.planning(payload, required_planning)
+        self.historical_authorizations(history)
+        if target in CODE_PHASES:
+            self.plan_authorization(payload, bid, history[:-1])
         active = self.assignments(payload, bid, criteria)
-        self.review_independence(payload)
+        if replanning:
+            self.check(not active, 'OWNERSHIP_OVERLAP', 'assignments', 'stop active writers before replanning')
+        self.review_independence(payload, history)
         if active:
             self.check(phase in {'implementation', 'implementation_correction', 'implementation_review'}, 'SCHEMA_INVALID', 'assignments',
                        'active writers require implementation/correction phase')
@@ -1084,12 +1243,12 @@ class Validator:
         if target == 'planning_review':
             self.check(review_required, 'PLANNING_REVIEW_REQUIRED', 'risk_assessment',
                        'planning_review requires a derived trigger or Main escalation')
-        if phase in CODE_PHASES or target in CODE_PHASES:
+        if not replanning and (phase in CODE_PHASES or target in CODE_PHASES):
             if review_required:
                 self.check(self.approved_review(payload, 'planning', bid, None), 'PLANNING_REVIEW_REQUIRED',
                            'reviews', 'current independent approved planning review required')
-        delivered_required = phase in {'verification', 'final_review', 'complete'} or target in {
-            'verification', 'final_review', 'complete'}
+        delivered_required = not replanning and bool(
+            {phase, target} & {'verification', 'final_review', 'complete'})
         # A bounded review may precede full delivery, but its release must cover actual current bytes.
         snapshot_required = delivered_required or (phase == 'implementation_review' and target == 'implementation')
         sid = self.current_snapshot(payload, snapshot_required)
@@ -1098,13 +1257,29 @@ class Validator:
                        all(t['status'] == 'delivered' and t['result_ref'] is not None for t in payload['task_progress']),
                        'VERIFICATION_INCOMPLETE', 'task_progress', 'all required tasks must be delivered')
             self.check(not active, 'OWNERSHIP_OVERLAP', 'assignments', 'review/verification gate has active incompatible writers')
-        passing = phase in PASSING_PHASES or target in PASSING_PHASES
+            for task in payload['task_progress']:
+                ref = task['result_ref']
+                if ref is None:
+                    continue
+                self.check(ref['planning_baseline_id'] == bid and any(
+                    a['status'] == 'completed' and a.get('profile') in IMPLEMENTER_PROFILES and
+                    a['owner_id'] != 'Main' and a['owner_id'] == ref['produced_by'] and a['result_ref'] == ref
+                    for a in payload['assignments']
+                ), 'VERIFICATION_INCOMPLETE', task['task_id'], 'delivered task needs original implementer assignment evidence')
+        passing = not replanning and (phase in PASSING_PHASES or target in PASSING_PHASES)
         if current in {'implementation_correction', 'verification'} and target in ('implementation_review', 'final_review') and origin is not None:
             passing = True
         if passing:
             self.verification(payload, bid, sid)
         complete = phase == 'complete' or target == 'complete'
-        self.findings(payload, bid, sid, complete)
+        known_criteria = {}
+        for event in history:
+            planning = event['payload']['planning_evidence']
+            if planning:
+                known_criteria[planning['planning_baseline_id']] = planning['criteria']
+        if required_planning:
+            known_criteria[bid] = criteria
+        self.findings(payload, bid, sid, complete, known_criteria)
         if complete:
             self.check(self.approved_review(payload, 'final', bid, sid), 'FINAL_REVIEW_REQUIRED', 'reviews',
                        'current integrated independent final approved required')
@@ -1131,20 +1306,23 @@ def parser_and_args():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--capture', choices=('planning', 'product'))
     mode.add_argument('--state', type=Path)
-    parser.add_argument('--transition', choices=sorted(STATES))
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument('--transition', choices=sorted(STATES))
+    operation.add_argument('--inspect', action='store_true',
+                           help='Check checkpoint and evidence integrity without evaluating eligibility.')
     parser.add_argument('--base-revision')
     parser.add_argument('--snapshot-scope', type=Path)
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
     if args.capture:
-        if args.transition:
-            parser.error('--transition is only valid in state mode')
+        if args.transition or args.inspect:
+            parser.error('--transition and --inspect are only valid in state mode')
         if args.capture == 'planning' and (args.base_revision or args.snapshot_scope):
             parser.error('planning capture rejects product-only flags')
         if args.capture == 'product' and (not args.base_revision or not args.snapshot_scope):
             parser.error('product capture requires --base-revision and --snapshot-scope')
-    elif not args.transition or args.base_revision or args.snapshot_scope:
-        parser.error('state mode requires --transition and rejects capture-only flags')
+    elif not (args.transition or args.inspect) or args.base_revision or args.snapshot_scope:
+        parser.error('state mode requires --transition or --inspect and rejects capture-only flags')
     return args
 
 
@@ -1159,8 +1337,18 @@ def main():
             print(json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False))
             return 0
         validator = Validator(context, strict_json(SCHEMA_PATH))
-        payload, _ = validator.history(args.state)
-        bid, sid = validator.phase(payload, args.transition)
+        payload, history = validator.history(args.state)
+        report['schema_version'] = payload['schema_version']
+        bid, sid = None, None
+        if args.inspect:
+            report['inspection_only'] = True
+            validator.identity(payload)
+            for event in history:
+                validator.inspect_all_evidence(event['payload'], f"event[{event['seq']}]")
+        else:
+            require(payload['schema_version'] == 2, 'LEGACY_STATE_READ_ONLY', 'schema_version',
+                    'inspect version 1 here and continue with its original workflow version')
+            bid, sid = validator.phase(payload, args.transition, history)
         report.update(valid=not validator.errors, errors=validator.errors,
                       planning_baseline_id=bid, implementation_snapshot_id=sid)
         # Recovery disclosure is informational; orphan candidates never contribute eligibility.
@@ -1178,7 +1366,8 @@ def main():
         print(json.dumps(report, sort_keys=True, ensure_ascii=False, allow_nan=False))
     else:
         if report['valid']:
-            print('State validation passed.')
+            print('State inspection passed (no eligibility decision).' if args.inspect else
+                  'State validation passed.')
         for error in report['errors']:
             print(f"{error['code']}: {error['path']}: {error['message']}", file=sys.stderr)
         if 'recovery' in report:
