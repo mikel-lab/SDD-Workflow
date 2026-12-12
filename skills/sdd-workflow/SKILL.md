@@ -14,10 +14,10 @@ Explicit activation authorizes intake and planning within the requested scope. P
 
 | Profile | Model | Effort | Role |
 | --- | --- | --- | --- |
-| sdd-planner | gpt-6.2-astra | high | Spec Kit planning |
+| sdd-planner | gpt-6.3-astra | high | Spec Kit planning |
 | sdd-implementer-main | gpt-6.1-terra | high | Default implementation and TDD |
 | sdd-implementer-simple | gpt-6-luna | high | Mechanical implementation and checks |
-| sdd-reviewer | gpt-6.2-astra | high | Independent read-only review |
+| sdd-reviewer | gpt-6.3-astra | high | Independent read-only review |
 
 ## Core sequence
 1. Intake: identify request/sources and exact workspace/SpecKit roots; select a new isolated cycle ID/directory without discovering historical packages. Follow [Sources and Artifacts](references/sources-and-artifacts.md).

@@ -26,10 +26,10 @@ REFERENCE_NAMES = (
     "sources-and-artifacts.md",
 )
 CANONICAL_AGENTS = {
-    "sdd-planner.toml": ("sdd-planner", "gpt-6.2-astra", "high", "workspace-write"),
+    "sdd-planner.toml": ("sdd-planner", "gpt-6.3-astra", "high", "workspace-write"),
     "sdd-implementer-main.toml": ("sdd-implementer-main", "gpt-6.1-terra", "high", "workspace-write"),
     "sdd-implementer-simple.toml": ("sdd-implementer-simple", "gpt-6-luna", "high", "workspace-write"),
-    "sdd-reviewer.toml": ("sdd-reviewer", "gpt-6.2-astra", "high", "read-only"),
+    "sdd-reviewer.toml": ("sdd-reviewer", "gpt-6.3-astra", "high", "read-only"),
 }
 
 EXPECTED_FILES = (

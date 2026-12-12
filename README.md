@@ -6,10 +6,10 @@ A portable distribution for specification-driven development in Codex. Start a c
 
 | Profile | Model | Effort | Responsibility |
 | --- | --- | --- | --- |
-| `sdd-planner` | `gpt-6.2-astra` | `high` | Prepare the specification, plan, test strategy and tasks with Spec Kit. |
+| `sdd-planner` | `gpt-6.3-astra` | `high` | Prepare the specification, plan, test strategy and tasks with Spec Kit. |
 | `sdd-implementer-main` | `gpt-6.1-terra` | `high` | Implement product changes and regression fixes, including their tests. |
 | `sdd-implementer-simple` | `gpt-6-luna` | `high` | Execute mechanical edits with agreed verification. |
-| `sdd-reviewer` | `gpt-6.2-astra` | `high` | Review risk-bearing plans and every final result in read-only mode. |
+| `sdd-reviewer` | `gpt-6.3-astra` | `high` | Review risk-bearing plans and every final result in read-only mode. |
 
 The chat checks the Spec Kit artifacts and assesses risk. A plan with identified risk needs an independent review of its current version. Every cycle needs the user's approval of the technical plan and test strategy before product or test edits. A material change requires renewed approval. Editorial changes use documented equivalence, and a required planning review still covers the exact current version.
 

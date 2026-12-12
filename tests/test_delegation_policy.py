@@ -13,10 +13,10 @@ class DelegationDistributionTests(unittest.TestCase):
     def test_exact_four_agent_profiles_and_explicit_invocation(self):
         import tomllib
         expected = {
-            "sdd-planner": ("gpt-6.2-astra", "high", "workspace-write"),
+            "sdd-planner": ("gpt-6.3-astra", "high", "workspace-write"),
             "sdd-implementer-main": ("gpt-6.1-terra", "high", "workspace-write"),
             "sdd-implementer-simple": ("gpt-6-luna", "high", "workspace-write"),
-            "sdd-reviewer": ("gpt-6.2-astra", "high", "read-only"),
+            "sdd-reviewer": ("gpt-6.3-astra", "high", "read-only"),
         }
         profiles = {}
         for path in (self.root / "agents").glob("sdd-*.toml"):
